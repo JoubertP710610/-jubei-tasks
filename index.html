@@ -63,6 +63,8 @@
   .ws-btn { background: #fff; border: none; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; color: #1a2340; }
   .ws-btn + .ws-btn { border-left: 1.5px solid #1a2340; }
   .ws-btn.active { background: #1a2340; color: #fff; }
+  #wsPrivate.active { background: #1b4332; }
+  body.private-mode .header { background: #1b4332; }
   .tasks { display: flex; flex-direction: column; gap: 10px; }
   .task { background: #fff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.07); display: flex; align-items: center; gap: 10px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: box-shadow .15s ease, opacity .1s ease; }
   .task.border-open { border-left: 4px solid #e74c3c; }
@@ -223,6 +225,7 @@ function setWorkspace(ws) {
   document.getElementById("wsPrivate").classList.toggle("active", ws === "private");
   document.getElementById("wsBusiness").classList.toggle("active", ws === "business");
   document.getElementById("wsLabel").textContent = ws === "private" ? "Private" : "Business";
+  document.body.classList.toggle("private-mode", ws === "private");
   try { localStorage.setItem("pierre-jubei-workspace", ws); } catch {}
   render();
 }
