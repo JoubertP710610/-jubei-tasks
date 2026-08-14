@@ -1,6 +1,37 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<!--
+  Jubei-tasks — Pierre's Task List
+  =================================
+  A single-file, dependency-free task list. All structure, styling, and logic
+  live in this one file; there is no build step and no server.
+
+  Features:
+    - Two independent spaces: Private and Business (toggle next to "Hide Done").
+      Each space has its own tasks, progress bar, and counts. Older tasks with
+      no category default to Business on load.
+    - Add tasks; cycle status Open (red) -> In progress (amber) -> Done (green).
+    - Notes per task (the 📝 button).
+    - Move a task to the other space with the ⇄ button.
+    - Reorder within a space by dragging: press-and-hold a row (touch) or
+      click-and-hold (mouse), then drag it up or down. A quick swipe still
+      scrolls the page.
+    - Optional due date per task (the 📅 button) with a colour-coded badge:
+      grey = upcoming, amber = due today, red = overdue, green = done.
+    - Hide/Show Done, Clear Done, and delete-with-confirmation.
+
+  Data: saved in the browser's localStorage.
+    - "pierre-jubei-tasks"     -> the task list (id, label, status, notes,
+                                  category "private"/"business", due "YYYY-MM-DD")
+    - "pierre-jubei-workspace" -> the last space that was open
+
+  Hosting: deployed on Netlify from the `main` branch of
+  github.com/JoubertP710610/-jubei-tasks. Push to main -> Netlify redeploys.
+
+  Note: data is per-browser and does not sync across devices, and there are no
+  reminders while the app is closed. See README.md for details.
+-->
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Pierre's Task List</title>
@@ -33,7 +64,7 @@
   .ws-btn + .ws-btn { border-left: 1.5px solid #1a2340; }
   .ws-btn.active { background: #1a2340; color: #fff; }
   .tasks { display: flex; flex-direction: column; gap: 10px; }
-  .task { background: #fff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.07); display: flex; align-items: center; gap: 10px; }
+  .task { background: #fff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.07); display: flex; align-items: center; gap: 10px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: box-shadow .15s ease, opacity .1s ease; }
   .task.border-open { border-left: 4px solid #e74c3c; }
   .task.border-progress { border-left: 4px solid #f39c12; }
   .task.border-done { border-left: 4px solid #27ae60; }
@@ -41,6 +72,9 @@
   .status-open { background: #fdecea; border-color: #e74c3c; color: #e74c3c; }
   .status-progress { background: #fef9e7; border-color: #f39c12; color: #f39c12; }
   .status-done { background: #eafaf1; border-color: #27ae60; color: #27ae60; }
+  .task.lifted { box-shadow: 0 8px 22px rgba(26,35,64,0.25); opacity: 0.97; position: relative; z-index: 5; cursor: grabbing; }
+  .tasks.dragging { cursor: grabbing; }
+  .tasks.dragging .task:not(.lifted) { transition: transform .12s ease; }
   .task-info { flex: 1; }
   .task-label { font-weight: 600; font-size: 14px; color: #1a2340; }
   .task-label.done { color: #aaa; text-decoration: line-through; }
@@ -176,6 +210,7 @@ function load() {
   const d = new Date();
   document.getElementById("headerDate").textContent = d.toLocaleDateString("en-ZA", {weekday:"long", day:"numeric", month:"long", year:"numeric"});
   setWorkspace(workspace);
+  initDrag();
 }
 
 function setWorkspace(ws) {
@@ -237,6 +272,108 @@ function moveTask(id) {
   t.category = t.category === "private" ? "business" : "private";
   save(); render();
   showToast("Moved to " + (t.category === "private" ? "Private" : "Business"));
+}
+
+// ---- Drag to reorder (press-and-hold on touch, click-hold on desktop) ----
+// Reordering happens within the current space only. Done tasks hidden by
+// "Hide Done" keep their positions; only the visible rows are rearranged.
+let dragEl = null, dragId = null, holdTimer = null, dragging = false, startY = 0, startX = 0;
+
+function initDrag() {
+  const list = document.getElementById("taskList");
+  // Touch
+  list.addEventListener("touchstart", onTouchStart, { passive: true });
+  list.addEventListener("touchmove", onTouchMove, { passive: false });
+  list.addEventListener("touchend", endDrag);
+  list.addEventListener("touchcancel", endDrag);
+  // Mouse
+  list.addEventListener("mousedown", onMouseDown);
+}
+
+function grabTarget(target) {
+  if (target.closest("button")) return null;      // let task buttons work
+  return target.closest(".task");
+}
+
+function beginDrag() {
+  if (!dragEl) return;
+  dragging = true;
+  dragEl.classList.add("lifted");
+  document.getElementById("taskList").classList.add("dragging");
+  if (navigator.vibrate) { try { navigator.vibrate(12); } catch {} }
+}
+
+function reorderTo(y) {
+  const list = document.getElementById("taskList");
+  const sibs = [...list.querySelectorAll(".task:not(.lifted)")];
+  let placed = false;
+  for (const sib of sibs) {
+    const r = sib.getBoundingClientRect();
+    if (y < r.top + r.height / 2) { list.insertBefore(dragEl, sib); placed = true; break; }
+  }
+  if (!placed) list.appendChild(dragEl);
+}
+
+function commitOrder() {
+  const list = document.getElementById("taskList");
+  const domIds = [...list.querySelectorAll(".task")].map(el => Number(el.dataset.id));
+  const idSet = new Set(domIds);
+  let k = 0;
+  tasks = tasks.map(t => idSet.has(t.id) ? tasks.find(x => x.id === domIds[k++]) : t);
+  save(); render();
+}
+
+// Touch handlers
+function onTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  const el = grabTarget(e.target);
+  if (!el) return;
+  dragEl = el; dragId = Number(el.dataset.id); dragging = false;
+  startY = e.touches[0].clientY; startX = e.touches[0].clientX;
+  holdTimer = setTimeout(beginDrag, 200);
+}
+function onTouchMove(e) {
+  const y = e.touches[0].clientY, x = e.touches[0].clientX;
+  if (!dragging) {
+    if (Math.abs(y - startY) > 8 || Math.abs(x - startX) > 8) { clearTimeout(holdTimer); } // it's a scroll
+    return;
+  }
+  e.preventDefault(); // hold active — take over from scrolling
+  reorderTo(y);
+}
+
+// Mouse handlers
+function onMouseDown(e) {
+  if (e.button !== 0) return;
+  const el = grabTarget(e.target);
+  if (!el) return;
+  e.preventDefault();
+  dragEl = el; dragId = Number(el.dataset.id); dragging = false; startY = e.clientY;
+  holdTimer = setTimeout(beginDrag, 140);
+  document.addEventListener("mousemove", onMouseMove);
+  document.addEventListener("mouseup", onMouseUp);
+}
+function onMouseMove(e) {
+  if (!dragging) {
+    if (Math.abs(e.clientY - startY) > 6) { clearTimeout(holdTimer); beginDrag(); }
+    else return;
+  }
+  reorderTo(e.clientY);
+}
+function onMouseUp() {
+  document.removeEventListener("mousemove", onMouseMove);
+  document.removeEventListener("mouseup", onMouseUp);
+  endDrag();
+}
+
+function endDrag() {
+  clearTimeout(holdTimer);
+  const wasDragging = dragging;
+  if (dragEl) dragEl.classList.remove("lifted");
+  document.getElementById("taskList").classList.remove("dragging");
+  dragging = false;
+  if (wasDragging) commitOrder();
+  dragEl = null; dragId = null; holdTimer = null;
 }
 
 function openNoteModal(id) {
@@ -346,7 +483,7 @@ function render() {
 
   const icons = { open: "○", in_progress: "◑", done: "●" };
   list.innerHTML = visible.map(task => `
-    <div class="task border-${task.status === 'in_progress' ? 'progress' : task.status}">
+    <div class="task border-${task.status === 'in_progress' ? 'progress' : task.status}" data-id="${task.id}">
       <button class="status-btn status-${task.status === 'in_progress' ? 'progress' : task.status}" onclick="cycleStatus(${task.id})">${icons[task.status]}</button>
       <div class="task-info">
         <div class="task-label ${task.status === 'done' ? 'done' : ''}">${task.label}</div>
