@@ -201,8 +201,13 @@ function load() {
     const saved = localStorage.getItem("pierre-jubei-tasks");
     tasks = saved ? JSON.parse(saved) : INITIAL_TASKS.map(t => ({...t}));
   } catch { tasks = INITIAL_TASKS.map(t => ({...t})); }
+  // Self-heal: drop any corrupted/invalid entries so a bad save can never brick the app.
+  if (!Array.isArray(tasks)) tasks = [];
+  const before = tasks.length;
+  tasks = tasks.filter(t => t && typeof t === "object" && typeof t.label === "string");
   // Any task without a category (older tasks) goes to Business by default.
   tasks.forEach(t => { if (t.category !== "private" && t.category !== "business") t.category = "business"; });
+  if (tasks.length !== before) save();   // persist the cleaned-up list
   try {
     const w = localStorage.getItem("pierre-jubei-workspace");
     if (w === "private" || w === "business") workspace = w;
@@ -317,9 +322,13 @@ function reorderTo(y) {
 function commitOrder() {
   const list = document.getElementById("taskList");
   const domIds = [...list.querySelectorAll(".task")].map(el => Number(el.dataset.id));
+  const byId = new Map(tasks.map(t => [t.id, t]));
   const idSet = new Set(domIds);
   let k = 0;
-  tasks = tasks.map(t => idSet.has(t.id) ? tasks.find(x => x.id === domIds[k++]) : t);
+  const next = tasks.map(t => idSet.has(t.id) ? byId.get(domIds[k++]) : t);
+  // Safety: never commit an order that would drop or corrupt tasks.
+  if (next.length !== tasks.length || next.some(t => !t)) { render(); return; }
+  tasks = next;
   save(); render();
 }
 
